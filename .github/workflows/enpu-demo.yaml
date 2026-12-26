@@ -1,0 +1,139 @@
+name: enpu-demo
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: enpu-demo-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  enpu-demo:
+    name: enpu-demo (${{ matrix.label }})
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [A, B]
+    runs-on: [linux-arm64-enpu-demo, gy-006]
+    container:
+      image: swr.cn-southwest-2.myhuaweicloud.com/base_image/ascend-ci/vllm-ascend:glm-5.3-flash
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Run ENPU demo
+        env:
+          JOB_LABEL: ${{ matrix.label }}
+        run: |
+          set -euo pipefail
+          echo "=== ENPU Job ${JOB_LABEL} ==="
+          echo "hostname=$(hostname)"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "--- npu_info.config ---"
+          cat /etc/enpu/vcann-rt/npu_info.config 2>&1 || true
+          echo "--- enpu-monitor ---"
+          if [ -x /usr/local/enpu/vcann-rt/tools/enpu-monitor ]; then
+            timeout 15 /usr/local/enpu/vcann-rt/tools/enpu-monitor 2>&1 || true
+          else
+            echo "enpu-monitor not found"
+          fi
+          echo "--- npu-smi info ---"
+          timeout 20 npu-smi info 2>&1 | head -n 25 || true
+
+          echo "--- synchronize concurrent jobs ---"
+          NOW=$(date -u +%s)
+          TARGET=$(( (NOW / 60 + 2) * 60 ))
+          WAIT=$((TARGET - NOW))
+          echo "waiting ${WAIT}s until synchronized start ($(date -u -d "@$TARGET" +%Y-%m-%dT%H:%M:%SZ))"
+          sleep "$WAIT"
+          echo "start=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          echo "--- memory quota test: 20GiB should be rejected by 16GiB quota ---"
+          python3 - <<'PY' | tee /tmp/quota.json
+          import json
+          import torch
+          import torch_npu
+          torch.npu.set_device(0)
+          mib = 20480
+          n = mib * 1024 * 1024 // 4
+          try:
+              x = torch.empty((n,), dtype=torch.float32, device="npu:0")
+              x.fill_(1.0)
+              torch.npu.synchronize()
+              print(json.dumps({"ok": True, "allocated_mib": mib, "note": "unexpected: quota not enforced"}))
+              del x
+              torch.npu.empty_cache()
+          except Exception as e:
+              print(json.dumps({"ok": False, "allocated_mib": mib, "error": str(e).splitlines()[-1][:300]}))
+          PY
+
+          echo "--- concurrent 12GiB hold for 15s ---"
+          python3 - <<'PY' | tee /tmp/hold.json
+          import json
+          import time
+          import torch
+          import torch_npu
+          torch.npu.set_device(0)
+          mib = 12288
+          n = mib * 1024 * 1024 // 4
+          t0 = time.time()
+          try:
+              x = torch.empty((n,), dtype=torch.float32, device="npu:0")
+              x.fill_(1.0)
+              torch.npu.synchronize()
+              free, total = torch.npu.mem_get_info(0)
+              print(json.dumps({"ok": True, "allocated_mib": mib, "secs": round(time.time() - t0, 3), "mem_free": free, "mem_total": total}), flush=True)
+              time.sleep(15)
+              del x
+              torch.npu.empty_cache()
+          except Exception as e:
+              print(json.dumps({"ok": False, "allocated_mib": mib, "error": str(e).splitlines()[-1][:300]}))
+          PY
+
+          echo "--- syncbench 2048 fp16 2000 iters ---"
+          python3 - <<'PY' | tee /tmp/bench.json
+          import json
+          import time
+          import torch
+          import torch_npu
+          torch.npu.set_device(0)
+          a = torch.randn((2048, 2048), dtype=torch.float16, device="npu:0")
+          b = torch.randn((2048, 2048), dtype=torch.float16, device="npu:0")
+          torch.npu.synchronize()
+          t0 = time.time()
+          for _ in range(2000):
+              c = torch.matmul(a, b)
+              torch.npu.synchronize()
+          elapsed = time.time() - t0
+          print(json.dumps({"ok": True, "mode": "syncbench", "size": 2048, "dtype": "float16", "iters": 2000, "elapsed_s": round(elapsed, 3), "iters_per_s": round(2000 / elapsed, 3)}))
+          PY
+
+          echo "--- device info ---"
+          python3 - <<'PY' | tee /tmp/info.json
+          import json
+          import torch
+          import torch_npu
+          torch.npu.set_device(0)
+          free, total = torch.npu.mem_get_info(0)
+          print(json.dumps({"available": torch.npu.is_available(), "count": torch.npu.device_count(), "name": torch.npu.get_device_name(0), "mem_free": free, "mem_total": total}))
+          PY
+
+          echo "--- step summary ---"
+          SUMMARY_FILE="${GITHUB_STEP_SUMMARY:-}"
+          if [ -n "$SUMMARY_FILE" ]; then
+            {
+              echo "## ENPU Job ${JOB_LABEL}"
+              echo ""
+              echo "### npu_info.config"
+              echo '```text'
+              cat /etc/enpu/vcann-rt/npu_info.config 2>&1 || true
+              echo '```'
+              echo "### quota / hold / bench / info"
+              echo '```json'
+              cat /tmp/quota.json /tmp/hold.json /tmp/bench.json /tmp/info.json
+              echo '```'
+            } >> "$SUMMARY_FILE" || echo "WARN: failed to write GITHUB_STEP_SUMMARY"
+          else
+            echo "WARN: GITHUB_STEP_SUMMARY not set"
+          fi
