@@ -2,6 +2,9 @@ name: enpu-demo
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - enpu-demo-run
 
 concurrency:
   group: enpu-demo-${{ github.ref }}
