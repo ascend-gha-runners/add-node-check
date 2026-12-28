@@ -1,0 +1,15 @@
+name: gy006-cpu2-hook-smoke
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on:
+      group: openmerlin-guiyang-006-cluster
+      labels: linux-amd64-cpu-2
+    container:
+      image: busybox:1.36
+    steps:
+      - name: smoke
+        run: echo "gy006 cpu2 hook smoke ok"
