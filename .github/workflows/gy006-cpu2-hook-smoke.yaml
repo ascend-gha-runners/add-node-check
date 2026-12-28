@@ -9,7 +9,7 @@ jobs:
       group: openmerlin-guiyang-006-cluster
       labels: linux-amd64-cpu-2
     container:
-      image: swr.cn-southwest-2.myhuaweicloud.com/modelfoundry/runner:2.338.2-v0.8.0-ascend.2-e31a2aa-rc
+      image: swr.cn-southwest-2.myhuaweicloud.com/modelfoundry/ci-probe:1.0
     steps:
       - name: smoke
         run: echo "gy006 cpu2 hook smoke ok"
