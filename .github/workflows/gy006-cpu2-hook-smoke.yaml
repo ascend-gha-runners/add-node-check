@@ -12,4 +12,6 @@ jobs:
       image: swr.cn-southwest-2.myhuaweicloud.com/modelfoundry/alpine:3.23.3
     steps:
       - name: smoke
-        run: echo "gy006 cpu2 hook smoke ok"
+        run: |
+          echo "gy006 cpu2 hook smoke ok"
+          sleep 60
