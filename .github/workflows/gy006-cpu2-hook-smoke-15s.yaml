@@ -1,0 +1,18 @@
+name: gy006-cpu2-hook-smoke-15s
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on:
+      group: openmerlin-guiyang-006-cluster
+      labels: linux-amd64-cpu-2
+    container:
+      image: swr.cn-southwest-2.myhuaweicloud.com/modelfoundry/alpine:3.23.3
+    steps:
+      - name: smoke
+        run: |
+          echo "gy006 cpu2 hook smoke 15s start $(date -u +%s)"
+          sleep 15
+          echo "gy006 cpu2 hook smoke 15s end $(date -u +%s)"
